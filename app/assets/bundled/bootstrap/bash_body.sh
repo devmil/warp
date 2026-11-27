@@ -318,15 +318,21 @@ if [ -z "$WARP_BOOTSTRAPPED" ]; then
       [[ -z "$compspec" ]] && return
 
       # Extract the function passed to `-F`, if any. We call it directly rather than
-      # `compgen -F`, which warns to stderr and returns unfiltered results.
+      # `compgen -F`, which warns to stderr and returns unfiltered results. Also note whether
+      # the compspec enables filename handling so we can append `/` to directory matches (work
+      # readline normally performs when `-o filenames` is active).
       local func=""
+      local filenames_opt=0
       local -a compspec_words
       read -ra compspec_words <<< "$compspec"
       local i
       for (( i = 0; i < ${#compspec_words[@]}; i++ )); do
         if [[ "${compspec_words[$i]}" == "-F" ]]; then
           func="${compspec_words[$((i + 1))]}"
-          break
+        elif [[ "${compspec_words[$i]}" == "-o" ]]; then
+          case "${compspec_words[$((i + 1))]}" in
+            filenames|dirnames|plusdirs) filenames_opt=1 ;;
+          esac
         fi
       done
       [[ -z "$func" ]] && return
@@ -351,9 +357,30 @@ if [ -z "$WARP_BOOTSTRAPPED" ]; then
       local COMP_TYPE=9
       local COMP_KEY=9
 
-      # compopt only works while readline is driving a completion; called here it fails to
-      # stderr, so swallow it along with the completion function's other stderr.
+      # compopt only works while readline is driving a completion; shadow it for the duration
+      # of the completion function so we capture `-o filenames`/`dirnames`/`plusdirs` without
+      # noisy stderr, then restore the builtin immediately afterward.
+      compopt() {
+        while (( $# > 0 )); do
+          case "$1" in
+            -o)
+              case "${2:-}" in
+                filenames|dirnames|plusdirs) filenames_opt=1 ;;
+              esac
+              shift 2 2>/dev/null || shift
+              ;;
+            +o)
+              case "${2:-}" in
+                filenames|dirnames|plusdirs) filenames_opt=0 ;;
+              esac
+              shift 2 2>/dev/null || shift
+              ;;
+            *) shift ;;
+          esac
+        done
+      }
       "$func" "$cmd" "${words[$cword]}" "${words[$((cword > 0 ? cword - 1 : 0))]}" 2>/dev/null
+      unset -f compopt
 
       # cobra's padded shape: a name, a 2+-space run (readline's column alignment, never used
       # by a real candidate alone), then a parenthesised description to the end. The first
@@ -387,6 +414,18 @@ if [ -z "$WARP_BOOTSTRAPPED" ]; then
         if (( split_cobra_padding )) && [[ "$reply" =~ $cobra_padded_shape ]]; then
           reply_description="${BASH_REMATCH[3]}"
           reply="${BASH_REMATCH[1]}"
+        fi
+
+        if (( filenames_opt )) && [[ "$reply" != */ ]]; then
+          local check_path="$reply"
+          if [[ "$check_path" == "~" ]]; then
+            check_path="$HOME"
+          elif [[ "$check_path" == "~/"* ]]; then
+            check_path="$HOME/${check_path#\~/}"
+          fi
+          if [[ -d "$check_path" ]]; then
+            reply="${reply}/"
+          fi
         fi
 
         warp_completions_hex_encode_into __warp_hex_match "$reply"
