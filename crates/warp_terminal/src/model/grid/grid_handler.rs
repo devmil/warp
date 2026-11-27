@@ -2706,7 +2706,7 @@ impl GridHandler {
     }
 
     pub fn set_marked_text(&mut self, marked_text: &str, _selected_range: &Range<usize>) {
-        self.marked_text = Some(marked_text.to_string())
+        self.marked_text = (!marked_text.is_empty()).then(|| marked_text.to_string());
     }
 
     pub fn clear_marked_text(&mut self) {

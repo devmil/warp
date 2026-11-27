@@ -494,6 +494,7 @@ pub(super) struct EventLoop {
     state: State,
     proxy: EventLoopProxy<CustomEvent>,
     ime_enabled: bool,
+    ime_preedit_active: bool,
     /// Last IME cursor area sent to winit, keyed by the target window. On Wayland, used to skip
     /// redundant `set_ime_cursor_area` calls (which can re-trigger IME events on some compositors,
     /// notably KDE Plasma). The window id is part of the key so focusing another Warp window with
@@ -529,6 +530,7 @@ impl EventLoop {
             state: Default::default(),
             proxy,
             ime_enabled: false,
+            ime_preedit_active: false,
             last_ime_cursor_area: None,
             downrank_non_nvidia_vulkan_adapters: false,
             #[cfg(target_family = "wasm")]
@@ -1548,6 +1550,31 @@ impl EventLoop {
                     preedit_text.len()
                 );
 
+                // Wayland text-input-v3 (e.g. fcitx5) emits empty preedit events on cursor-area
+                // updates even when no composition is active. Ignore them unless clearing an active
+                // preedit so we don't disturb selections or re-trigger cursor updates.
+                if preedit_text.is_empty() {
+                    if !self.ime_preedit_active {
+                        return;
+                    }
+                    self.ime_preedit_active = false;
+                    let Some(window_state) = self.state.windows.get_mut(&winit_window_id) else {
+                        return;
+                    };
+                    let Some(window) = self
+                        .ui_app
+                        .read(|ctx| ctx.windows().platform_window(window_state.window_id))
+                    else {
+                        return;
+                    };
+                    self.callbacks
+                        .for_window(window.as_ref())
+                        .dispatch_event(ClearMarkedText);
+                    return;
+                }
+
+                self.ime_preedit_active = true;
+
                 let Some(window_state) = self.state.windows.get_mut(&winit_window_id) else {
                     return;
                 };
@@ -1569,6 +1596,11 @@ impl EventLoop {
             winit::event::Ime::Commit(chars) => {
                 log::debug!("IME commit: chars_len={}", chars.len());
 
+                let had_preedit = std::mem::replace(&mut self.ime_preedit_active, false);
+                if !had_preedit && chars.is_empty() {
+                    return;
+                }
+
                 let Some(window_state) = self.state.windows.get_mut(&winit_window_id) else {
                     return;
                 };
@@ -1583,11 +1615,14 @@ impl EventLoop {
                 // We clear the marked text state before inserting typed characters so that the Vim
                 // FSA knows it can interpret the committed text as a user insertion.
                 window_callbacks.dispatch_event(ClearMarkedText);
-                window_callbacks.dispatch_event(TypedCharacters { chars });
+                if !chars.is_empty() {
+                    window_callbacks.dispatch_event(TypedCharacters { chars });
+                }
             }
             winit::event::Ime::Disabled => {
                 log::debug!("IME disabled");
                 self.ime_enabled = false;
+                self.ime_preedit_active = false;
                 self.last_ime_cursor_area = None;
             }
         };

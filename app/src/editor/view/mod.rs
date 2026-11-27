@@ -5018,6 +5018,9 @@ impl EditorView {
     }
 
     pub fn user_insert(&mut self, text: &str, ctx: &mut ViewContext<Self>) {
+        if text.is_empty() {
+            return;
+        }
         let should_autocomplete_symbols =
             self.autocomplete_symbols_allowed && self.autocomplete_symbols_setting;
         let action = PlainTextEditorViewAction::from_inserted_str(text);
@@ -5459,6 +5462,17 @@ impl EditorView {
             self.vim_mode(ctx),
             Some(VimMode::Normal) | Some(VimMode::Visual(_))
         ) {
+            return;
+        }
+
+        if text.is_empty() {
+            let is_active = self.editor_model.read(ctx, |editor_model, ctx| {
+                editor_model.marked_text_state(ctx) != MarkedTextState::Inactive
+            });
+            if is_active {
+                self.clear_marked_text(ctx);
+                ctx.notify();
+            }
             return;
         }
 
@@ -8248,6 +8262,17 @@ impl EditorView {
             self.vim_mode(ctx),
             Some(VimMode::Normal) | Some(VimMode::Visual(_))
         ) {
+            return;
+        }
+
+        if marked_text.is_empty() {
+            let is_active = self.editor_model.read(ctx, |editor_model, ctx| {
+                editor_model.marked_text_state(ctx) != MarkedTextState::Inactive
+            });
+            if is_active {
+                self.clear_marked_text(ctx);
+                ctx.notify();
+            }
             return;
         }
 

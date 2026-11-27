@@ -5,6 +5,7 @@ use warpui::keymap::Keystroke;
 use warpui::platform::WindowStyle;
 
 use super::initialize_app;
+use crate::editor::view::model::MarkedTextState;
 use crate::editor::{DisplayPoint, EditorOptions, EditorView};
 
 #[test]
@@ -185,6 +186,153 @@ fn test_set_marked_text_vim_insert_mode() {
             assert_eq!(
                 editor.buffer_text(ctx),
                 "ॐ शांति ॐ is the best Bollywood movie ever created.".to_owned()
+            );
+
+            editor
+        });
+    });
+}
+
+#[test]
+fn test_empty_set_marked_text_without_active_preedit_preserves_selection() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let _guard = FeatureFlag::ImeMarkedText.override_enabled(true);
+
+        app.add_window(WindowStyle::NotStealFocus, |ctx| {
+            let mut editor = EditorView::new_with_base_text("hello world", Default::default(), ctx);
+            editor
+                .select_ranges(vec![DisplayPoint::new(0, 6)..DisplayPoint::new(0, 11)], ctx)
+                .unwrap();
+            assert_eq!(editor.selected_text(ctx), "world");
+
+            editor.set_marked_text("", &(0..0), ctx);
+
+            assert_eq!(editor.buffer_text(ctx), "hello world");
+            assert_eq!(editor.selected_text(ctx), "world");
+            assert_eq!(
+                editor
+                    .model()
+                    .read(ctx, |model, ctx| model.marked_text_state(ctx)),
+                MarkedTextState::Inactive
+            );
+
+            editor
+        });
+    });
+}
+
+#[test]
+fn test_empty_ime_commit_and_user_insert_preserve_selection() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let _guard = FeatureFlag::ImeMarkedText.override_enabled(true);
+
+        app.add_window(WindowStyle::NotStealFocus, |ctx| {
+            let mut editor = EditorView::new_with_base_text("hello world", Default::default(), ctx);
+            editor
+                .select_ranges(vec![DisplayPoint::new(0, 0)..DisplayPoint::new(0, 5)], ctx)
+                .unwrap();
+            assert_eq!(editor.selected_text(ctx), "hello");
+
+            editor.ime_commit("", ctx);
+            assert_eq!(editor.buffer_text(ctx), "hello world");
+            assert_eq!(editor.selected_text(ctx), "hello");
+
+            editor.user_insert("", ctx);
+            assert_eq!(editor.buffer_text(ctx), "hello world");
+            assert_eq!(editor.selected_text(ctx), "hello");
+
+            editor
+        });
+    });
+}
+
+#[test]
+fn test_nonempty_ime_preedit_and_commit_replace_selection() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let _guard = FeatureFlag::ImeMarkedText.override_enabled(true);
+
+        app.add_window(WindowStyle::NotStealFocus, |ctx| {
+            let mut editor = EditorView::new_with_base_text("hello world", Default::default(), ctx);
+            editor
+                .select_ranges(vec![DisplayPoint::new(0, 6)..DisplayPoint::new(0, 11)], ctx)
+                .unwrap();
+
+            editor.set_marked_text("nihao", &(5..5), ctx);
+            assert_eq!(editor.buffer_text(ctx), "hello nihao");
+            assert_eq!(editor.selected_text(ctx), "nihao");
+
+            editor.ime_commit("你好", ctx);
+            assert_eq!(editor.buffer_text(ctx), "hello 你好");
+            assert_eq!(editor.selected_text(ctx), "");
+            assert_eq!(
+                editor
+                    .model()
+                    .read(ctx, |model, ctx| model.marked_text_state(ctx)),
+                MarkedTextState::Inactive
+            );
+
+            // Direct non-empty commit without prior preedit (e.g. XCompose / dead-key commit).
+            editor
+                .select_ranges(vec![DisplayPoint::new(0, 0)..DisplayPoint::new(0, 5)], ctx)
+                .unwrap();
+            editor.user_insert("über", ctx);
+            assert_eq!(editor.buffer_text(ctx), "über 你好");
+            assert_eq!(editor.selected_text(ctx), "");
+
+            editor
+        });
+    });
+}
+
+#[test]
+fn test_clearing_active_preedit_with_empty_set_marked_text() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let _guard = FeatureFlag::ImeMarkedText.override_enabled(true);
+
+        app.add_window(WindowStyle::NotStealFocus, |ctx| {
+            let mut editor = EditorView::new_with_base_text("hello ", Default::default(), ctx);
+            editor
+                .select_ranges(vec![DisplayPoint::new(0, 6)..DisplayPoint::new(0, 6)], ctx)
+                .unwrap();
+
+            editor.set_marked_text("nihao", &(5..5), ctx);
+            assert_eq!(editor.buffer_text(ctx), "hello nihao");
+            assert_eq!(editor.selected_text(ctx), "nihao");
+            assert_eq!(
+                editor
+                    .model()
+                    .read(ctx, |model, ctx| model.marked_text_state(ctx)),
+                MarkedTextState::Active {
+                    selected_range: 5..5
+                }
+            );
+
+            // Clearing active preedit via empty SetMarkedText removes the preedit and resets state.
+            editor.set_marked_text("", &(0..0), ctx);
+            assert_eq!(editor.buffer_text(ctx), "hello ");
+            assert_eq!(editor.selected_text(ctx), "");
+            assert_eq!(
+                editor
+                    .model()
+                    .read(ctx, |model, ctx| model.marked_text_state(ctx)),
+                MarkedTextState::Inactive
+            );
+
+            // Clearing active preedit via empty ime_commit also removes it and resets state.
+            editor.set_marked_text("xiong", &(5..5), ctx);
+            assert_eq!(editor.buffer_text(ctx), "hello xiong");
+            editor.ime_commit("", ctx);
+            assert_eq!(editor.buffer_text(ctx), "hello ");
+            assert_eq!(editor.selected_text(ctx), "");
+            assert_eq!(
+                editor
+                    .model()
+                    .read(ctx, |model, ctx| model.marked_text_state(ctx)),
+                MarkedTextState::Inactive
             );
 
             editor

@@ -1273,6 +1273,14 @@ impl EditorModel {
         ctx: &mut ModelContext<Self>,
     ) {
         let marked_text_state = self.marked_text_state(ctx);
+        if text.is_empty() {
+            if marked_text_state != MarkedTextState::Inactive {
+                self.insert_internal("", None, SelectionInsertion::No, ctx);
+                self.set_marked_text_state(MarkedTextState::Inactive, ctx);
+            }
+            return;
+        }
+
         // If there was no marked text before, then we should replace each selection with blank text.
         if marked_text_state == MarkedTextState::Inactive {
             self.insert_internal("", None, SelectionInsertion::No, ctx);
@@ -1306,6 +1314,9 @@ impl EditorModel {
     }
 
     pub fn clear_marked_text_and_commit(&mut self, text: &str, ctx: &mut ModelContext<Self>) {
+        if text.is_empty() && self.marked_text_state(ctx) == MarkedTextState::Inactive {
+            return;
+        }
         self.insert_internal(text, None, SelectionInsertion::No, ctx);
         self.set_marked_text_state(MarkedTextState::Inactive, ctx);
     }
